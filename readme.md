@@ -1,84 +1,68 @@
-# 🏭 Shop-Floor Traceability & MES Interlocking System (OPC UA + Python + SQL)
+# 🏭 ISA-95 Closed-Loop MES & ERP Orchestration System
 
-A closed-loop **Manufacturing Execution System (MES)** simulation demonstrating real-time shop-floor traceability, bidirectional **OPC UA handshaking**, and automated station interlocking (*Poka-Yoke*).
+An end-to-end **ISA-95 Level 2 → Level 3 → Level 4** manufacturing simulation demonstrating bidirectional **OPC UA** shop-floor interlocking (*Poka-Yoke*), relational unit genealogy, and resilient **MES-to-ERP** reconciliation using the **Transactional Outbox Pattern** and idempotency keys.
 
 ---
 
-## 🏗️ System Architecture
+## 🏗️ ISA-95 System Architecture
 
 ```mermaid
-flowchart LR
-    PLC["<b>PLC Simulator (sim.py)</b><br/>OPC UA Server<br/>Stations 1 → 2 → 3"]
-    MES["<b>Python MES Engine (mes.py)</b><br/>OPC UA Client<br/>Routing & Interlock Rules"]
-    DB[("<b>SQLite Database</b><br/>parts_master<br/>station_logs")]
-    UI["<b>Streamlit Dashboard (dashboard.py)</b><br/>Live KPIs & Serial Lookup"]
+flowchart TB
+    ERP["<b>Level 4: Simulated ERP / SAP (erp_api.py)</b><br/>FastAPI REST • Production Orders & Idempotent Confirmations"]
+    MES["<b>Level 3: Python MES Engine (mes.py)</b><br/>Order Validation • Poka-Yoke Interlocks • Outbox Worker"]
+    DB[("<b>SQLite Persistence</b><br/>parts_master • station_logs • erp_outbox")]
+    PLC["<b>Level 2: PLC Simulator (sim.py)</b><br/>OPC UA Server • AssemblyLine_01 (Stations 1 → 3)"]
+    UI["<b>Orchestration Dashboard (dashboard.py)</b><br/>Live ERP KPIs • Unit Genealogy • Outbox Monitor"]
 
-    PLC -- "1. Serial Scan + Test Result" --> MES
-    MES -- "2. ACCEPTED / BLOCKED / QUARANTINED" --> PLC
-    MES -- "3. Genealogy & Audit Logs" --> DB
-    DB -- "4. Query History" --> UI
+    ERP -- "1. GET Production Order (PO-2026-100)" --> MES
+    PLC -- "2. OPC UA Scan + Test Result" --> MES
+    MES -- "3. ACCEPTED / BLOCKED / QUARANTINED" --> PLC
+    MES -- "4. Atomic Genealogy + Outbox Write" --> DB
+    DB -- "5. POST Idempotent Yield / Scrap" --> ERP
+    DB -- "6. Query Live State" --> UI
 ```
 
 ---
 
-## ✨ Key Features
+## ✨ Key Capabilities
 
-* **Bidirectional OPC UA Handshaking:** Simulates a 3-station assembly line publishing barcode scans and test results over OPC UA (`asyncua`), while receiving live `ACCEPTED`, `QUARANTINED`, or `BLOCKED` feedback commands back from the MES.
-* **Automated Station Interlocking (*Poka-Yoke*):** Enforces strict sequential routing (**Station 1 → Station 2 → Station 3**) and automatically locks downstream stations if a unit skips a step or enters `QUALITY_HOLD`.
-* **Complete Part Genealogy & Audit Trail:** Persists current unit status (`parts_master`) and timestamped scan decisions (`station_logs`) in a relational SQLite database.
-* **Interactive Traceability UI:** Provides a Streamlit web dashboard displaying live production KPIs and full audit histories per serial number (`SN-1001`, `SN-1002`, `SN-1003`).
+* **ISA-95 Level 4 → Level 3 Order Dispatch (`FastAPI`):** The MES fetches active production schedules (`PO-2026-100`, Material `ECU-CTRL-V2`) via REST API and blocks shop-floor execution unless a `RELEASED` ERP order is active.
+* **Bidirectional OPC UA Interlocking (`asyncua`):** Simulates a 3-station assembly line publishing barcode scans and test results over OPC UA while receiving real-time `ACCEPTED`, `QUARANTINED`, or `BLOCKED` control signals back from the MES.
+* **Transactional Outbox & Idempotent ERP Sync:** Writes yield (`GOODS_RECEIPT`) and scrap (`SCRAP_CONFIRMATION`) events into a local `erp_outbox` table within the same database transaction as genealogy updates—guaranteeing zero lost messages during ERP downtime and preventing duplicate inventory postings via composite idempotency keys (`OrderID_Serial_Event`).
+* **Full Unit Genealogy & Live Dashboard (`Streamlit`):** Displays live Level 4 ERP order progress alongside Level 3 unit genealogy, append-only audit logs, and outbox sync states.
 
 ---
 
 ## 🛠️ Tech Stack
 
-| Layer | Technology | Role |
+| ISA-95 Layer | Technology | Role |
 | :--- | :--- | :--- |
-| **Shop-Floor Communication** | OPC UA (`asyncua`) | Bidirectional PLC ↔ MES tag exchange |
-| **MES Core & Logic** | Python 3, `asyncio` | Routing validation, quality holds, and event loop |
-| **Data Persistence** | SQLite (`sqlite3`) | Relational genealogy and audit trail storage |
-| **Visualization** | Streamlit, Pandas | Live shop-floor KPIs and serial genealogy search |
-
----
-
-## 📂 Project Structure
-
-```text
-MES_Shopfloor_traceability/
-├── sim.py           # Simulated shop-floor PLC hosting the OPC UA server
-├── mes.py           # Core MES client enforcing routing & interlock rules
-├── dashboard.py     # Streamlit dashboard for live serial number lookup
-└── README.md        # Project documentation and architecture
-```
+| **Level 4 (Enterprise / ERP)** | FastAPI, Pydantic, SQLite | Production order dispatch & idempotent confirmation API |
+| **Level 3 (MES Operations)** | Python 3, `asyncio`, SQLite | Routing rules, quality holds, genealogy & outbox worker |
+| **Level 2 (Shop-Floor Control)** | OPC UA (`asyncua`) | Bidirectional PLC ↔ MES tag exchange |
+| **Visualization** | Streamlit, Pandas, Requests | Real-time ERP/MES KPIs & serial number lookup |
 
 ---
 
 ## 🚀 How to Run Locally
 
-1. **Install the required Python libraries:**
+1. **Install dependencies:**
    ```bash
-   pip install asyncua streamlit pandas
+   pip install asyncua fastapi uvicorn requests streamlit pandas
    ```
-
-2. **Start the simulated PLC OPC UA server (Terminal 1):**
+2. **Start Level 4 ERP Server (Terminal 1):**
+   ```bash
+   python erp_api.py
+   ```
+3. **Start Level 2 PLC OPC UA Simulator (Terminal 2):**
    ```bash
    python sim.py
    ```
-
-3. **Start the MES Interlock Engine within 5 seconds (Terminal 2):**
+4. **Start Level 3 MES Engine within 5 seconds (Terminal 3):**
    ```bash
    python mes.py
    ```
-
-4. **Launch the Traceability Dashboard (Terminal 3):**
+5. **Launch the Orchestration Dashboard (Terminal 4):**
    ```bash
    streamlit run dashboard.py
    ```
-
----
-
-## 🧪 Simulated Test Scenarios
-
-* **`SN-1001` (Happy Path):** Passes Stations 1, 2, and 3 sequentially → Status marked **`COMPLETED`**.
-* **`SN-1002` (Quality Hold Interlock):** Passes Station 1, fails torque test at Station 2 (`QUARANTINED`), and gets physically **`BLOCKED`** when attempting to enter Station 3.
-* **`SN-1003` (Routing Interlock):** Skips Station 1 and arrives directly at Station 2 → Immediately **`BLOCKED`** and placed on **`QUALITY_HOLD`**.
